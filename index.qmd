@@ -1,0 +1,417 @@
+---
+title: "Notas de Língua Portuguesa em duas escolas"
+author:
+  - "Isabela Carvalho de Lima — 22350992"
+  - "Isadora Carollina Coelho Andrade Goersch — 22350989"
+  - "Nicolas Caramanos — 22353161"
+subtitle: "Análise Exploratória de Dados · Bacharelado em Estatística · UFAM"
+lang: pt-BR
+format:
+  html:
+    theme: default
+    html-math-method: mathml
+    mainfont: Arial, sans-serif
+    toc: true
+    toc-title: "Neste relatório"
+    toc-depth: 2
+    number-sections: true
+    embed-resources: true
+    code-fold: show
+    code-summary: "Código em R"
+    code-tools: false
+    fig-width: 8
+    fig-height: 4.4
+    fig-dpi: 150
+    include-in-header:
+      text: |
+        <style>
+        h1,h2,h3,summary,a{color:#095e65} h2{margin-top:2em}
+        body{line-height:1.65;color:#192f41} .subtitle{color:#465e70}
+        table{font-variant-numeric:tabular-nums;font-size:.94em}
+        .cell-output-display{overflow-x:auto} summary{font-size:.9em}
+        .quarto-title-block{border-top:5px solid #087977;padding-top:1.2em}
+        </style>
+execute:
+  echo: true
+  error: false
+---
+
+Quanto as notas finais diferem entre escolas? E quanto variam entre colegas da mesma escola? Nos registros analisados, a diferença entre as medianas é de dois pontos. Ainda assim, cerca de 92% da variabilidade das notas ocorre dentro das escolas. Para entender como esses resultados coexistem, examinamos a distribuição das notas, a composição das escolas e os percursos individuais ao longo dos períodos.
+
+# Dados e critérios de organização
+
+A base *Student Performance* reúne estudantes de duas escolas secundárias portuguesas. Cada linha de `student-por.csv` representa um estudante na disciplina de Língua Portuguesa. A ordem original das linhas será usada para identificar os perfis na análise de distâncias.
+
+```{r}
+#| label: leitura
+d <- read.csv("student-por.csv", sep = ";", stringsAsFactors = FALSE,
+              na.strings = c("", "NA", "?"))
+n <- nrow(d)
+g <- d$G3
+gr <- split(g, d$school)
+cores <- c("#087979", "#B35220")
+fmt <- function(x, k = 2) formatC(x, format = "f", digits = k, decimal.mark = ",")
+numero <- 0L
+tab <- function(x, titulo, casas = 2, linhas = FALSE) {
+  numero <<- numero + 1L
+  knitr::kable(x, caption = paste0("Tabela ",numero,". ",titulo), digits = casas, row.names = linhas,
+               format.args = list(decimal.mark = ",", scientific = FALSE))
+}
+eixos <- function() par(mar = c(4.3,4.5,1.3,1), las = 1, bty = "l",
+                        col.axis = "#243F52", col.lab = "#243F52")
+dim(d)
+```
+
+São **`r n` observações e `r ncol(d)` variáveis**. A tabela distingue as escalas usadas no relatório. A idade foi registrada em anos inteiros. As três notas também assumem valores inteiros. Por isso, essas quatro variáveis são tratadas como discretas na resolução disponível. Já as faixas de estudo têm ordem, mas a diferença entre dois códigos consecutivos não representa uma quantidade fixa de horas.
+
+```{r}
+tab(data.frame(
+  Campo = c("school","address","studytime","age","absences","G1","G2","G3"),
+  Significado = c("Escola","Residência","Estudo semanal","Idade",
+                  "Faltas","Nota do 1º período","Nota do 2º período","Nota final"),
+  Tipo = c(rep("Qualitativa nominal",2),"Qualitativa ordinal",
+           rep("Quantitativa discreta",5)),
+  Escala = c("GP ou MS","U (urbana) ou R (rural)",
+             "1 a 4, de menos de 2 h a mais de 10 h",
+             "Anos completos","Contagem",rep("0 a 20 pontos",3))),
+  "Variáveis selecionadas e escalas de registro.")
+```
+
+## Verificação dos registros
+
+Conferimos os códigos de todas as colunas com o dicionário que acompanha a base. A descrição de `failures` é ambígua quanto ao limite superior. Por isso, a triagem admite códigos de 0 a 4 e mostra separadamente os valores encontrados. A rotina também procura espaços indevidos, linhas repetidas e trajetórias que merecem inspeção.
+
+```{r}
+jobs <- c("teacher","health","services","at_home","other")
+dom <- list(school=c("GP","MS"), sex=c("F","M"), age=15:22,
+            address=c("U","R"), famsize=c("LE3","GT3"), Pstatus=c("T","A"),
+            Medu=0:4, Fedu=0:4, Mjob=jobs, Fjob=jobs,
+            reason=c("home","reputation","course","other"),
+            guardian=c("mother","father","other"), traveltime=1:4,
+            studytime=1:4, failures=0:4, absences=0:93, G1=0:20,G2=0:20,G3=0:20)
+for (v in c("schoolsup","famsup","paid","activities","nursery","higher",
+            "internet","romantic")) dom[[v]] <- c("yes","no")
+for (v in c("famrel","freetime","goout","Dalc","Walc","health")) dom[[v]] <- 1:5
+stopifnot(setequal(names(dom),names(d)))
+fora <- sapply(names(d), function(v) {
+  x <- d[[v]]
+  sum(!is.na(x) & !(x %in% dom[[v]]))
+})
+esp <- sum(sapply(d, function(x) sum(trimws(x) != x, na.rm=TRUE)))
+tab(data.frame(Verificação=c("Células ausentes","Fora do domínio",
+    "Espaços nas extremidades","Linhas integralmente repetidas",
+    "Nota final zero após G2 positiva"),
+    Ocorrências=c(sum(is.na(d)),sum(fora),esp,sum(duplicated(d)),sum(g==0 & d$G2>0))),
+    "Resultados da conferência do arquivo.")
+table(d$failures)
+table(g == 0)
+```
+
+Nenhuma célula ficou fora dos domínios examinados. Os códigos de reprovações vão de 0 a 3 e foram preservados. Entre as 15 notas finais iguais a zero, oito sucedem uma nota positiva no segundo período. A mudança chama atenção, mas zero pertence à escala e o arquivo não informa o motivo. Excluir esses casos elevaria a média e afetaria sobretudo uma das escolas. Mantivemos todas as linhas e os valores originais. As verificações detectam problemas de formato e de faixa, mas não garantem a exatidão de cada registro.
+
+# Como se distribui a nota final?
+
+## Frequências e medidas de resumo
+
+Cada nota possível tem sua própria linha, inclusive quando ninguém a obteve. O denominador é o total de estudantes. Os arredondamentos são feitos apenas para apresentação.
+
+```{r}
+f <- as.integer(table(factor(g, levels=0:20)))
+tab(data.frame(Nota=c(0:20,"Total"), Frequência=c(f,n),
+               Proporção=fmt(c(f/n,1),5), Percentual=fmt(c(100*f/n,100))),
+    "Distribuição de G3 na escala de 0 a 20 pontos.")
+sum(g >= 10 & g <= 14)
+```
+
+A nota mais frequente foi 11, com 104 estudantes. Entre 10 e 14 pontos, incluindo os extremos, estão 418 estudantes (64,41%). Como há empates nos quartis, essa faixa reúne mais da metade dos registros.
+
+```{r}
+res <- function(x) c(n=length(x), Média=mean(x), Mediana=median(x),
+  s=sd(x), Q1=unname(quantile(x,.25,type=7)),
+  Q3=unname(quantile(x,.75,type=7)), AIQ=IQR(x,type=7))
+m <- c(res(g)[-1], Mínimo=min(g), Máximo=max(g), CV=100*sd(g)/mean(g))
+tab(data.frame(Medida=names(m),Valor=fmt(m)),
+    "Resumo de G3 em pontos, exceto o coeficiente de variação (CV), em porcentagem.")
+```
+
+A média de 11,91 fica próxima da mediana de 12. O desvio padrão amostral, calculado com divisor $n-1$, é de 3,23 pontos. Ele corresponde a cerca de 27% da média. O CV serve como complemento, pois razões entre notas têm interpretação limitada como medida de aprendizagem. Os quartis de 10 e 14 delimitam uma amplitude interquartil (AIQ) de quatro pontos, bem menor que a amplitude total de 19.
+
+## Forma e valores extremos
+
+```{r}
+#| label: fig-hist
+#| fig-cap: "Estudantes por nota final. Cada barra tem largura de um ponto e está centrada em uma nota inteira."
+eixos()
+hist(g,breaks=seq(-.5,20.5,1),col=cores[1],border="white",main="",
+     xlab="Nota final (pontos)",ylab="Estudantes",xaxt="n",freq=TRUE)
+axis(1,0:20,cex.axis=.8,gap.axis=0)
+```
+
+```{r}
+#| label: fig-caixa
+#| fig-height: 2.7
+#| fig-cap: "Distribuição geral de G3. Valores iguais podem ocupar a mesma posição."
+eixos()
+boxplot(g,horizontal=TRUE,col="#A6DAD5",ylim=c(0,20),yaxt="n",
+        xlab="Nota final (pontos)",pch=19)
+lim <- quantile(g,c(.25,.75)) + c(-1,1)*1.5*IQR(g)
+lim
+table(g[g < lim[1] | g > lim[2]])
+```
+
+O histograma mostra um pico em 11 e uma cauda mais longa à esquerda, com um pequeno agrupamento em zero. A proximidade entre média e mediana, isoladamente, esconderia essa assimetria. Pela regra de 1,5 AIQ, os limites são 4 e 20. Há 16 observações potencialmente atípicas abaixo de 4 (quinze zeros e um valor 1) e nenhuma acima de 20. Os dois símbolos no boxplot representam essas duas notas distintas. Para descrever o centro e a dispersão típicos, a mediana e a AIQ são especialmente úteis por serem menos sensíveis à cauda inferior.
+
+# Escola e local de residência
+
+GP identifica a escola Gabriel Pereira e MS, a Mousinho da Silveira. Para comparar a composição das duas escolas, primeiro contamos os estudantes em cada combinação e depois dividimos cada célula pelo total da sua linha. Assim, cada escola soma 100%, apesar da diferença de matrículas. Percentuais por coluna responderiam a outra pergunta, a distribuição das escolas dentro de cada tipo de residência.
+
+```{r}
+tabela <- table(Escola=d$school, Residência=factor(d$address,c("U","R"),
+                                                 c("Urbana","Rural")))
+p <- prop.table(tabela,1)
+tot <- addmargins(tabela)
+dimnames(tot) <- list(c("GP","MS","Total"),c("Urbana","Rural","Total"))
+tab(tot,"Contagens conjuntas e totais marginais.",linhas=TRUE)
+tab(cbind(100*p,Total=100),"Residência dentro de cada escola (%).",linhas=TRUE)
+```
+
+```{r}
+#| label: fig-residencia
+#| fig-height: 3.2
+#| fig-cap: "Composição residencial de cada escola. As barras têm o mesmo comprimento para facilitar a comparação das proporções."
+eixos()
+b <- barplot(t(100*p),horiz=TRUE,col=cores,border=NA,xlim=c(0,100),
+             xlab="Percentual dentro da escola (%)",ylab="Escola")
+text(50*p[,1],b,paste("Urbana",fmt(100*p[,1],1),"%"),col="white")
+text(100-50*p[,2],b,paste("Rural",fmt(100*p[,2],1),"%"),col="white")
+```
+
+Para medir a associação, usamos o V de Cramér. Comparamos as contagens observadas com as que manteriam a mesma proporção residencial nas duas escolas, preservando as margens. A soma dos desvios quadráticos relativos entra apenas como medida descritiva.
+
+```{r}
+esperado <- outer(rowSums(tabela),colSums(tabela))/n
+X2 <- sum((tabela-esperado)^2/esperado)
+V <- sqrt(X2/(n*min(dim(tabela)-1)))
+c(V=V, diferenca_pp=100*(p[1,1]-p[2,1]))
+```
+
+Em GP, 345 dos 423 estudantes vivem em área urbana (81,56%). Em MS, são 107 de 226 (47,35%), com ligeira maioria rural. A diferença urbana de 34,22 pontos percentuais é visível nas barras. O V de 0,355, numa escala entre zero e um, indica uma associação perceptível e parcial. Conhecer a escola muda a composição residencial observada, mas há estudantes dos dois tipos de residência em ambas.
+
+# A primeira nota acompanha a nota final?
+
+Como há muitos pares de notas iguais, um diagrama comum esconderia parte dos estudantes. No gráfico, a área do círculo é proporcional à frequência do par. A diagonal marca notas iguais nos dois momentos.
+
+```{r}
+#| label: fig-dispersao
+#| fig-height: 5.4
+#| fig-cap: "Notas inicial e final em pontos. Acima da diagonal, a nota final supera a inicial."
+eixos()
+pares <- as.data.frame(table(d$G1,g))
+pares <- subset(pares,Freq>0)
+plot(NA,xlim=c(-.7,20.7),ylim=c(-.7,20.7),
+     xlab="Primeiro período (G1, pontos)",ylab="Nota final (G3, pontos)")
+abline(0,1,lty=2,col="grey50")
+tam <- function(n) .52*sqrt(n)
+points(as.numeric(as.character(pares$Var1)),as.numeric(as.character(pares$g)),
+       cex=tam(pares$Freq),pch=21,bg="#087979AA",col=cores[1])
+legend("topleft",legend=c("1","10","25"),title="Estudantes",pch=21,
+       pt.bg=cores[1],pt.cex=tam(c(1,10,25)),y.intersp=1.6,bty="n")
+```
+
+A faixa ascendente é estreita no centro e aproximadamente linear. Estudantes com notas iniciais maiores costumam terminar com notas maiores. Há exceções bem visíveis, como o par (0, 11) e estudantes com G1 positiva e G3 igual a zero. A diagonal ajuda a distinguir a tendência de uma correspondência perfeita.
+
+```{r}
+a <- d$G1
+assoc <- c(cov(a,g),cor(a,g),cor(a,g,method="spearman"))
+tab(data.frame(Medida=c("Covariância amostral (pontos²)","Pearson","Spearman"),
+               Valor=assoc),"Associação entre G1 e G3.",4)
+```
+
+A covariância amostral positiva (7,3292 pontos², divisor $n-1$) confirma a direção, mas sua magnitude depende da escala. Pearson (0,8264) indica associação linear forte. Spearman (0,8833), calculado sobre postos médios em caso de empate, mostra que a ordenação é ainda mais consistente. Pares afastados da faixa principal pesam de maneira diferente quando se usam postos em lugar das notas originais. Os dois coeficientes concordam com o gráfico. A sequência temporal das avaliações não permite atribuir à primeira nota um efeito causal sobre a final.
+
+# Como as notas variam entre escolas?
+
+## Centro, dispersão e forma
+
+```{r}
+tab(do.call(rbind,lapply(gr,res)),"Resumo por escola. Exceto n, as medidas estão em pontos.",
+    linhas=TRUE)
+lapply(gr,function(x) table(boxplot.stats(x)$out))
+```
+
+```{r}
+#| label: fig-escolas
+#| fig-cap: "Notas finais por escola. A linha central indica a mediana e a caixa cobre a região entre os quartis."
+eixos()
+boxplot(gr,col=c("#A6DAD5","#F1C29D"),pch=19,ylim=c(0,20),
+        xlab="Escola",ylab="Nota final (pontos)")
+```
+
+```{r}
+#| label: fig-perc
+#| fig-cap: "Percentual de estudantes em cada nota, com o mesmo denominador dentro de cada escola. Os pontos mostram também as notas sem ocorrências."
+eixos()
+por_nota <- sapply(gr,function(x) 100*as.numeric(table(factor(x,levels=0:20)))/length(x))
+matplot(0:20,por_nota,type="b",pch=c(16,17),lty=c(1,2),lwd=2,
+        col=cores,xaxt="n",xlab="Nota final (pontos)",ylab="Estudantes da escola (%)")
+axis(1,0:20)
+legend("topleft",names(gr),col=cores,pch=c(16,17),lty=1:2,bty="n")
+```
+
+Em GP, a média é 12,58 e a mediana é 13. Em MS, são 10,65 e 11. A diferença também aparece nos quartis. A metade central vai de 11 a 14 em GP e de 9 a 13 em MS. Há, portanto, sobreposição entre 11 e 13. MS tem maior dispersão tanto pela AIQ (4 contra 3) quanto pelo desvio padrão amostral (3,83 contra 2,63).
+
+Os percentuais permitem comparar a forma sem dar mais peso visual a GP, que tem mais estudantes. GP tem concentração em 11 e 13 e poucos valores muito baixos. MS tem pico em 10, uma sequência de notas até 19 e um grupo separado em zero. Nas duas escolas, a cauda inferior ajuda a entender por que a média fica abaixo da mediana.
+
+Os limites do boxplot mudam com os quartis locais. Em GP, ficam sinalizadas as notas 0, 1, 5, 6 e 19. Em MS, os 14 zeros (6,19% da escola) aparecem sobrepostos e 19 coincide com o limite superior. Assim, a mesma nota 19 é sinalizada apenas em GP. Essa classificação é relativa à distribuição de cada grupo.
+
+## Que parcela da variabilidade está associada à escola?
+
+Nesta decomposição usamos a variância descritiva, com divisor igual ao número de estudantes do conjunto considerado. Cada escola contribui para a variância interna com peso proporcional ao seu tamanho.
+
+```{r}
+var_d <- function(x) mean((x-mean(x))^2)
+nj <- lengths(gr)
+vj <- sapply(gr,var_d)
+vt <- var_d(g)
+vi <- weighted.mean(vj,nj)
+r2 <- 1-vi/vt
+tab(data.frame(Escola=names(gr),n=nj,Peso=nj/n,Variância=vj,
+               Contribuição=nj*vj/n),"Pesos e variâncias por escola (pontos² para as duas últimas colunas).",5)
+tab(data.frame(Componente=c("Total","Dentro das escolas","Entre escolas"),
+               Variância=c(vt,vi,vt-vi),Percentual=100*c(1,vi/vt,r2)),
+    "Decomposição da variância de G3, em pontos² e em percentual do total.",4)
+# Conferência independente pela dispersão das médias escolares
+ve <- weighted.mean((sapply(gr,mean)-mean(g))^2,nj)
+stopifnot(isTRUE(all.equal(vt,vi+ve)),abs(r2-ve/vt)<1e-12)
+```
+
+A média ponderada das variâncias internas é `r fmt(vi,5)` pontos², frente a `r fmt(vt,5)` pontos² no conjunto. Logo, $R^2 = 1 - V_{dentro}/V_{total}$ vale **`r fmt(r2,5)`**, ou **`r fmt(100*r2)`%**. Essa é a parcela da variabilidade associada à diferença entre as médias escolares. Os `r fmt(100*(1-r2))`% restantes correspondem à variação entre colegas da mesma escola. Isso explica por que caixas com medianas distintas ainda se sobrepõem tanto. O cálculo não isola um efeito da escola nem ajusta diferenças na composição dos grupos.
+
+# Perfis de idade, faltas e desempenho
+
+## Escalas e padronização
+
+Para comparar perfis, usamos idade em anos, faltas em contagens e três notas em pontos. A tabela mostra a escala original e verifica a transformação $z_{ij}=(x_{ij}-\bar{x}_j)/s_j$, com o desvio padrão amostral de cada coluna.
+
+```{r}
+x <- d[c("age","absences","G1","G2","G3")]
+z <- scale(x,center=TRUE,scale=TRUE)
+mz <- colMeans(z)
+sz <- apply(z,2,sd)
+stopifnot(max(abs(mz))<1e-12,max(abs(sz-1))<1e-12)
+tab(data.frame(Campo=names(x),Mín=sapply(x,min),Máx=sapply(x,max),
+  Média=colMeans(x),s=sapply(x,sd),Média_z=format(mz,digits=3,scientific=TRUE,decimal.mark=","),
+  s_z=sz),"Escalas originais e conferência das colunas padronizadas.",3)
+```
+
+A idade varia de 15 a 22 anos e tem desvio padrão de 1,22 ano. As faltas vão de 0 a 32 e têm desvio padrão de 4,64 faltas. As notas chegam a 19, com desvios entre 2,75 e 3,23 pontos. Em uma distância euclidiana bruta, uma diferença de dez faltas contribuiria com 100 unidades quadráticas, enquanto dois anos contribuiriam com quatro. Padronizar torna comparáveis desvios relativos à dispersão de cada variável. As médias transformadas ficam praticamente em zero e os desvios em um. Resíduos da ordem de $10^{-15}$ ou menores decorrem da precisão numérica.
+
+## Correlações e mapa de calor
+
+```{r}
+C <- cor(z)
+stopifnot(max(abs(C-cor(x)))<1e-12)
+tab(C,"Correlações de Pearson entre as cinco variáveis.",3,TRUE)
+ij <- which(upper.tri(C),arr.ind=TRUE)
+v <- C[ij]
+sel <- c(which.max(v),which.min(v),which.min(abs(v)))
+tab(data.frame(Critério=c("Maior","Menor valor algébrico","Mais próxima de zero"),
+  Par=paste(colnames(C)[ij[sel,1]],colnames(C)[ij[sel,2]],sep=" × "),
+  Correlação=v[sel]),"Pares distintos, sem a diagonal nem repetições.",4)
+```
+
+```{r}
+#| label: fig-mapa
+#| fig-height: 5
+#| fig-cap: "Mapa de Pearson. Laranja indica associação negativa, branco corresponde a zero e verde indica associação positiva. A intensidade cresce com o módulo."
+pal <- colorRampPalette(c("#A74211","#FAFAF7","#006563"))(201)
+par(mar=c(3,5,1,1),las=1)
+image(1:5,1:5,t(C[5:1,]),zlim=c(-1,1),col=pal,axes=FALSE,
+      xlab="",ylab="",asp=1,xaxs="i",yaxs="i")
+axis(1,1:5,names(x),tick=FALSE)
+axis(2,1:5,rev(names(x)),tick=FALSE)
+for(i in 1:5) for(j in 1:5)
+  text(j,6-i,fmt(C[i,j]),col=if(abs(C[i,j])>.6) "white" else "#142F41")
+```
+
+O bloco escuro das notas mostra informação semelhante nos três momentos. G2 e G3 têm a maior correlação positiva (0,919). A menor correlação algébrica ocorre entre idade e G1 (−0,174), uma tendência negativa fraca. Se o interesse for a associação linear de menor intensidade, faltas e G3 estão mais perto de zero (−0,091). Esse valor resume apenas a tendência linear geral. A padronização não altera essas correlações.
+
+## Distâncias e gráfico de perfis
+
+Escolhemos a primeira linha como referência por um critério simples de ordem. A identificação começa em 1, sem contar o cabeçalho. Calculamos as distâncias de todos os pares, $d(i,h)=\sqrt{\sum_j(z_{ij}-z_{hj})^2}$. Excluímos a própria referência da ordenação e usamos o número da linha para desempatar.
+
+```{r}
+D <- dist(z,method="euclidean")
+stopifnot(length(D)==choose(n,2))
+ref <- 1L
+di <- as.matrix(D)[ref,]
+ids <- setdiff(seq_len(n),ref)
+perto <- head(ids[order(di[ids],ids)],3)
+longe <- head(ids[order(-di[ids],ids)],3)
+id <- c(ref,perto,longe)
+tab(data.frame(Grupo=c("Referência",rep("Próximo",3),rep("Distante",3)),
+  Linha=id,x[id,],Distância=di[id]),
+  "Perfis nas unidades originais e distâncias calculadas nas cinco colunas padronizadas.",4)
+length(D)
+```
+
+```{r}
+#| label: fig-perfis
+#| fig-height: 5.2
+#| fig-cap: "Perfis padronizados da referência e dos dois extremos de distância. As linhas ligam características do mesmo estudante."
+par(mfrow=c(1,2),mar=c(4,4,2.5,1),las=1,bty="l")
+for (grupo in list(perto,longe)) {
+  k <- c(ref,grupo)
+  cor_l <- c("#182B40","#087979","#B35220","#7852A1")
+  plot(NA,xlim=c(1,5),ylim=c(-5,7),xaxt="n",xlab="Variável",
+       ylab="Desvios padrão da média",main=if(identical(grupo,perto))
+       "Três mais próximos" else "Três mais distantes")
+  axis(1,1:5,c("Idade","Faltas","G1","G2","G3"))
+  abline(h=0,col="grey75")
+  matlines(1:5,t(z[k,]),type="o",pch=15:18,lty=1:4,lwd=2,col=cor_l)
+  legend("topright",paste("Linha",k),col=cor_l,pch=15:18,lty=1:4,bty="n",cex=.8)
+}
+```
+
+Foram calculadas 210.276 distâncias, uma por par de linhas. A referência tem um perfil incomum. Sua G1 é zero, mais de quatro desvios abaixo da média, mas G2 e G3 são 11. Mesmo a linha mais próxima, 570, difere em cinco faltas e quatro pontos em G1. As linhas 569 e 643 completam o trio. A proximidade é relativa aos demais perfis disponíveis.
+
+No painel dos mais distantes, as linhas 198 e 213 atingem picos de 32 e 30 faltas. Já a linha 114 tem dez faltas, mas se afasta pela idade e pelas três notas altas, em especial G1 igual a 18. Há, portanto, caminhos diferentes para uma distância grande. A medida depende das variáveis escolhidas. Como três delas são notas fortemente correlacionadas, o desempenho participa de três parcelas da distância mesmo após a padronização.
+
+# Síntese integrada
+
+Uma nota final próxima de 12 descreve bem o centro do conjunto, mas deixa de fora uma diferença importante entre as escolas. A cauda de notas baixas é particularmente visível em MS, que reúne quase todos os zeros e apresenta maior dispersão. GP tem mediana superior, embora haja uma faixa ampla de notas compartilhadas. A decomposição confirma essa leitura. Apenas 8,08% da variabilidade total corresponde à diferença entre as médias escolares.
+
+As escolas também reúnem públicos de composição residencial distinta. A maioria urbana em GP contrasta com o equilíbrio entre os dois tipos de residência em MS. Essas comparações separadas não permitem determinar se a residência tem relação com a diferença de notas entre as escolas.
+
+Ao acompanhar os períodos, aparece uma regularidade individual. Notas iniciais maiores tendem a acompanhar notas finais maiores, e a associação é ainda mais forte entre o segundo período e o resultado final. Mesmo assim, o perfil da primeira linha mostra que uma nota inicial muito baixa pode coexistir com uma nota final próxima do centro. A análise de distâncias também identifica estudantes que se destacam pelas faltas, embora a correlação linear geral entre faltas e nota final seja fraca.
+
+O estudo descreve somente os 649 registros das duas escolas. Faltam informações para esclarecer o motivo dos zeros ou separar a contribuição de fatores escolares, familiares e individuais. Os padrões não sustentam conclusões causais nem generalizações para outras escolas.
+
+# Fonte e reprodução {.unnumbered}
+
+Cortez, P. (2008). [*Student Performance*](https://doi.org/10.24432/C5TG7T). UCI Machine Learning Repository. Dados sob licença [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Foi utilizado o arquivo original de Língua Portuguesa, sem alterações, e o dicionário distribuído com a base.
+
+O comando `quarto render index.qmd`, executado na pasta do projeto, reconstrói esta página. Os blocos de código aparecem junto aos resultados. A conferência abaixo registra as versões usadas na execução.
+
+```{r}
+R.version.string
+sapply(c("knitr","rmarkdown"),function(p) as.character(packageVersion(p)))
+stopifnot(n==649,ncol(d)==33,sum(f)==n,sum(tabela)==n,
+          all(abs(rowSums(p)-1)<1e-12),sum(is.na(d))==0,sum(fora)==0,
+          identical(as.integer(perto),c(570L,569L,643L)),
+          identical(as.integer(longe),c(198L,213L,114L)))
+```
+
+# Declaração de uso de Inteligência Artificial {.unnumbered}
+
+Foi utilizado o ChatGPT (OpenAI, no ambiente Codex) para interpretar o enunciado, organizar a análise, produzir o código em R e o documento Quarto, elaborar tabelas e gráficos, redigir as interpretações e conferir cálculos. A ferramenta participou da elaboração de todas as seções.
+
+**Solicitações à ferramenta**
+
+1. “chat, eu tenho essa atividade para fazer e queria saber se voce conseguira fazer ela por completo para mim do jeito que o professor orienta e do arquivo base que ele encaminhou?”
+2. Identificar os três integrantes do grupo no relatório com os nomes e as matrículas fornecidos na conversa. Este exemplo resume a solicitação de autoria implícita no envio dos dados do grupo.
+
+**Exemplo de verificação.** Durante a elaboração assistida, o resultado de 8,08% foi conferido de duas formas. Primeiro, calculou-se um menos a razão entre a variância interna ponderada e a total. Depois, calculou-se a média ponderada dos quadrados das diferenças entre as médias escolares e a média geral, dividida pela variância total. O código em R verifica a concordância antes do arredondamento. Uma conferência independente em Python, com a mesma base, também produziu 0,080823. Essa checagem foi automatizada pela ferramenta. A responsabilidade pela revisão e pelo conteúdo entregue cabe à autoria do trabalho.
+
+
+
